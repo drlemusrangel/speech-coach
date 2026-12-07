@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Speech Coach">
+<title>Speech Coach</title>
+<style>
+:root{--bg:#0d0c0a;--card:#171510;--line:#2b261b;--ink:#f3ede2;--mute:#a59b88;--amber:#f2a33a;--green:#3fbf7f;--red:#e0605a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+h1{font-size:20px;margin:0 0 2px;letter-spacing:-.01em}
+.sub{color:var(--mute);font-size:13px}
+.pill{display:inline-block;font-size:12px;padding:3px 10px;border-radius:999px;background:#241f16;color:var(--amber);margin-top:8px}
+.pill.live{background:#14321f;color:var(--green)}.pill.warn{background:#3a1d1b;color:#ffb3ad}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.now{font-size:30px;line-height:1.25;font-weight:600;min-height:3.8em}
+.now b{color:var(--amber);font-weight:700}
+.next{font-size:16px;color:var(--mute);margin-top:10px;min-height:1.4em}
+.note{font-size:13px;color:var(--amber);margin-top:6px;min-height:1em}
+.bar{height:6px;background:#241f16;border-radius:4px;overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--amber),#ffcf7a);transition:width .3s}
+.meter{height:6px;background:#241f16;border-radius:4px;overflow:hidden;margin-top:8px}
+.meter i{display:block;height:100%;width:0;background:var(--green)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+button{font:inherit;font-size:16px;font-weight:600;border-radius:14px;border:1px solid var(--line);background:#211d15;color:var(--ink);padding:16px 10px;cursor:pointer}
+button.go{background:var(--amber);color:#1a1206;border-color:var(--amber)}
+button.green{background:#1f6f46;border-color:#1f6f46}
+button.red{background:#4a1f1c;border-color:#6b2a26;color:#ffd6d2}
+button:disabled{opacity:.4}
+select{font:inherit;font-size:15px;background:#211d15;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;width:100%}
+label{font-size:12px;color:var(--mute);display:block;margin-bottom:4px}
+.set{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+details summary{cursor:pointer;color:var(--mute);font-size:14px}
+ul.tips{margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.45;color:#d8d0c2}
+.hide{display:none!important}
+#pocket{position:fixed;inset:0;background:#000;z-index:50;display:flex;align-items:flex-end;justify-content:center;padding-bottom:40px;color:#333;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;border-top:1px solid var(--line);vertical-align:top}
+.big{font-size:28px;font-weight:700}
+</style>
+</head><body>
+<main>
+  <h1 id="title">Speech Coach</h1>
+  <div class="sub" id="meta"></div>
+  <span class="pill" id="status">Getting your audio ready…</span>
+
+  <div class="card" id="loadCard">
+    <div class="sub" id="loadText">Downloading the earpiece audio for every line. Keep this page open.</div>
+    <div class="bar"><i id="loadBar"></i></div>
+  </div>
+
+  <div class="card" id="stage">
+    <div class="now" id="now">Your first line will appear here.</div>
+    <div class="note" id="note"></div>
+    <div class="next" id="next"></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="meter" title="Your voice"><i id="vu"></i></div>
+    <div class="sub" id="counter" style="margin-top:6px"></div>
+  </div>
+
+  <div id="startBtns">
+    <div class="row">
+      <button class="go" id="bLive" disabled>Go live</button>
+      <button id="bRehearse" disabled>Rehearse</button>
+    </div>
+    <div class="row">
+      <button id="bListen" disabled>Listen through</button>
+      <button id="bFrom" disabled>Start from line…</button>
+    </div>
+  </div>
+
+  <div id="runBtns" class="hide">
+    <div class="row3">
+      <button id="bBack">Repeat</button>
+      <button id="bPause">Pause</button>
+      <button id="bNext">Next</button>
+    </div>
+    <div class="row">
+      <button id="bPocket">Pocket mode</button>
+      <button class="red" id="bEnd">End</button>
+    </div>
+  </div>
+
+  <div class="card hide" id="report"></div>
+
+  <div class="card">
+    <div class="set">
+      <div><label>Flow</label><select id="sFlow"><option value="relaxed">Relaxed</option><option value="natural" selected>Natural</option><option value="tight">Tight</option></select></div>
+      <div><label>Mic sensitivity</label><select id="sSens"><option value="low">Low (noisy room)</option><option value="med" selected>Medium</option><option value="high">High (quiet room)</option></select></div>
+      <div><label>Text on screen</label><select id="sText"><option value="on" selected>Show</option><option value="off">Hide</option></select></div>
+    </div>
+    <details style="margin-top:12px"><summary>How it works and earbud controls</summary>
+      <ul class="tips">
+        <li>Connect your Bluetooth earbuds first. Turn your phone volume to a soft level you can hear but the room can't.</li>
+        <li>Tap <b>Go live</b> and stay quiet for 2 seconds while it measures the room. Then tap your earbud (or the screen) when you're ready, and the first line plays.</li>
+        <li>Say each line after you hear it. When you finish a line, the next one plays. If you pause, it waits for you. If you stall for about 4 seconds, it repeats the line.</li>
+        <li>Earbuds: <b>tap</b> to pause or resume, <b>double-tap</b> to skip ahead, <b>triple-tap</b> to repeat the line.</li>
+        <li>Keep this page open and don't press the power button. Your phone must stay awake to listen. <b>Pocket mode</b> turns the screen black to save battery; tap it to come back.</li>
+        <li>It stops by itself after your last line and turns off the mic. Nothing you say is recorded or sent anywhere.</li>
+        <li><b>Rehearse</b> works the same way and gives you a short pace report at the end. <b>Listen through</b> plays the whole speech so you can learn it.</li>
+      </ul>
+    </details>
+  </div>
+</main>
+<div id="pocket" class="hide">Tap anywhere to show the screen</div>
+<audio id="aud" playsinline preload="auto"></audio>
+<script>
+function SC(D){
+var cues = D.cues || [];
+var $ = function(id){ return document.getElementById(id); };
+var aud = $('aud');
+var urls = [];
+var S = { mode:'', idx:0, state:'idle', paused:false, wps:2.2, speakStart:0, lastVoice:0, voiced:0, waitStart:0, replays:0, holdUntil:0, quietSince:0, stats:[], t0:0, started:false };
+var mic = { stream:null, ctx:null, an:null, buf:null, floor:-60, thr:-45, on:false, onSince:0, offSince:0, timer:null, db:-90 };
+var wake = null;
+var FLOW = { relaxed:1.15, natural:0.95, tight:0.82 };
+var SENS = { low:16, med:11, high:7 };
+var silenceMs = 320;
+
+function store(k, v){ try { if (v === undefined) return localStorage.getItem('sc_' + k); localStorage.setItem('sc_' + k, v); } catch (e) { return null; } }
+['sFlow','sSens','sText'].forEach(function(id){ var v = store(id); if (v) $(id).value = v; $(id).addEventListener('change', function(){ store(id, $(id).value); applyText(); }); });
+var pw = parseFloat(store('wps')); if (pw > 1.2 && pw < 4) S.wps = pw;
+function applyText(){ var off = $('sText').value === 'off'; $('now').style.visibility = off ? 'hidden' : 'visible'; $('next').style.visibility = off ? 'hidden' : 'visible'; }
+applyText();
+
+$('title').textContent = D.title || 'Speech Coach';
+document.title = (D.title || 'Speech') + ' · Speech Coach';
+$('meta').textContent = cues.length + ' lines · about ' + (D.est_minutes || '?') + ' min';
+
+function esc(s){ return String(s || '').replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
+function hl(c){
+  var t = esc(c.t);
+  (c.e || []).forEach(function(w){ if (!w) return; var re = new RegExp('\\b(' + String(w).replace(/[.*+?^$(){}|[\]\\]/g, '\\$&') + ')\\b', 'i'); t = t.replace(re, '<b>$1</b>'); });
+  return t;
+}
+function status(txt, cls){ var s = $('status'); s.textContent = txt; s.className = 'pill' + (cls ? ' ' + cls : ''); }
+function show(i){
+  var c = cues[i];
+  if (!c) return;
+  $('now').innerHTML = hl(c);
+  var notes = [];
+  if (c.n) notes.push(c.n);
+  if (c.p === 'long') notes.push('pause after this line');
+  if (c.p === 'applause') notes.push('let the room react');
+  $('note').textContent = notes.join(' · ');
+  $('next').textContent = cues[i + 1] ? 'Next: ' + cues[i + 1].t : 'Last line';
+  $('prog').style.width = Math.round((i / Math.max(1, cues.length)) * 100) + '%';
+  $('counter').textContent = 'Line ' + (i + 1) + ' of ' + cues.length;
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Line ' + (i + 1) + ' of ' + cues.length, artist: D.title || 'Speech Coach', album: 'Speech Coach' }); } catch (e) {} }
+}
+
+// ---------- Audio download (cached on this phone) ----------
+function audioUrl(i){ return D.audioBase + '&i=' + i + '&v=' + encodeURIComponent(D.version || '1'); }
+function getOne(i, tries){
+  var u = audioUrl(i);
+  var none = { c:null, r:null };
+  var look = (window.caches && window.isSecureContext) ? caches.open('speech-coach').then(function(c){ return c.match(u).then(function(r){ return { c:c, r:r }; }); }).catch(function(){ return none; }) : Promise.resolve(none);
+  var fromCache = Promise.race([look, new Promise(function(res){ setTimeout(function(){ res(none); }, 1500); })]);
+  return fromCache.then(function(x){
+    if (x.r) return x.r.blob();
+    return fetch(u, { cache:'no-store' }).then(function(r){
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var copy = r.clone();
+      if (x.c) { x.c.put(u, copy).catch(function(){}); }
+      return r.blob();
+    });
+  }).then(function(b){
+    if (!b || b.size < 400) throw new Error('empty');
+    urls[i] = URL.createObjectURL(b);
+  }).catch(function(e){
+    if ((tries || 0) < 3) return new Promise(function(res){ setTimeout(res, 1200 * ((tries || 0) + 1)); }).then(function(){ return getOne(i, (tries || 0) + 1); });
+    throw e;
+  });
+}
+function loadAll(){
+  var done = 0, next = 0, failed = 0, N = cues.length;
+  return new Promise(function(resolve){
+    function worker(){
+      if (next >= N) return Promise.resolve();
+      var i = next; next += 1;
+      return getOne(i, 0).catch(function(){ failed += 1; }).then(function(){
+        done += 1;
+        $('loadBar').style.width = Math.round(done / N * 100) + '%';
+        $('loadText').textContent = 'Audio ready for ' + done + ' of ' + N + ' lines' + (failed ? ' (' + failed + ' failed, tap Retry)' : '');
+        return worker();
+      });
+    }
+    Promise.all([worker(), worker(), worker(), worker()]).then(function(){ resolve(failed); });
+  });
+}
+function afterLoad(failed){
+  if (failed) {
+    status('Some audio did not download', 'warn');
+    $('loadText').innerHTML = failed + ' lines are missing audio. <button id="bRetry" style="padding:8px 12px;margin-left:6px">Retry</button>';
+    $('bRetry').onclick = function(){ status('Retrying…'); loadAll().then(afterLoad); };
+    return;
+  }
+  $('loadCard').classList.add('hide');
+  status('Ready. Connect your earbuds.');
+  ['bLive','bRehearse','bListen','bFrom'].forEach(function(id){ $(id).disabled = false; });
+  show(0);
+}
+
+// ---------- Playback ----------
+function silentWav(){
+  var sr = 8000, n = 800, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+  var w = function(o, s){ for (var k = 0; k < s.length; k++) b[o + k] = s.charCodeAt(k); };
+  w(0,'RIFF'); v.setUint32(4, 36 + n, true); w(8,'WAVE'); w(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,sr,true); v.setUint32(28,sr,true); v.setUint16(32,1,true); v.setUint16(34,8,true); w(36,'data'); v.setUint32(40,n,true);
+  for (var k = 0; k < n; k++) b[44 + k] = 128;
+  return URL.createObjectURL(new Blob([b], { type:'audio/wav' }));
+}
+var SILENT = silentWav();
+function unlock(){ aud.src = SILENT; var p = aud.play(); if (p && p.catch) p.catch(function(){}); }
+function playCue(i){
+  if (!urls[i]) { onPromptEnded(); return; }
+  S.prompting = true;
+  aud.src = urls[i];
+  var p = aud.play();
+  if (p && p.catch) p.catch(function(){ S.prompting = false; status('Tap the screen once to allow sound', 'warn'); });
+}
+aud.addEventListener('ended', function(){ if (S.prompting) { S.prompting = false; onPromptEnded(); } else if (S.mode === 'listen') { listenNext(); } });
+
+// ---------- Microphone (level only, nothing recorded) ----------
+function startMic(){
+  return navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:false } }).then(function(st){
+    mic.stream = st;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    mic.ctx = new AC();
+    var src = mic.ctx.createMediaStreamSource(st);
+    mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 1024;
+    mic.buf = new Float32Array(mic.an.fftSize);
+    src.connect(mic.an);
+  });
+}
+function level(){
+  if (!mic.an) return -90;
+  mic.an.getFloatTimeDomainData(mic.buf);
+  var s = 0; for (var k = 0; k < mic.buf.length; k++) s += mic.buf[k] * mic.buf[k];
+  var db = 20 * Math.log(Math.sqrt(s / mic.buf.length) + 1e-9) / Math.LN10;
+  return db;
+}
+function calibrate(){
+  return new Promise(function(res){
+    var vals = [], t = setInterval(function(){ vals.push(level()); }, 40);
+    setTimeout(function(){
+      clearInterval(t);
+      vals.sort(function(a, b){ return a - b; });
+      var med = vals.length ? vals[Math.floor(vals.length / 2)] : -60;
+      mic.floor = Math.max(-80, Math.min(-25, med));
+      setThr();
+      res();
+    }, 2000);
+  });
+}
+function setThr(){ mic.thr = Math.max(mic.floor + SENS[$('sSens').value || 'med'], -58); }
+
+// ---------- Engine ----------
+function now(){ return Date.now(); }
+function expectedMs(i){ var c = cues[i] || {}; return Math.max(700, ((c.w || 6) / S.wps) * 1000); }
+function feed(i){
+  if (i >= cues.length) { finish(); return; }
+  S.idx = i; S.state = 'prompting'; S.speakStart = 0; S.voiced = 0; S.lastVoice = 0; S.replays = 0; S.waitStart = 0;
+  if (!S.stats[i]) S.stats[i] = { stalls:0, latency:null, ms:null };
+  show(i);
+  status(S.mode === 'rehearse' ? 'Rehearsing · line ' + (i + 1) : 'Live · line ' + (i + 1), 'live');
+  playCue(i);
+}
+function onPromptEnded(){
+  if (S.state !== 'prompting' || S.paused) return;
+  S.promptEndAt = now();
+  if (S.speakStart) { S.state = 'speaking'; } else { S.state = 'waiting'; S.waitStart = now(); }
+}
+function lineDone(){
+  var i = S.idx, c = cues[i] || {}, t = now();
+  var dur = (S.lastVoice || t) - (S.speakStart || t);
+  var exp = expectedMs(i);
+  if (S.speakStart && dur > exp * 0.45 && dur < exp * 2.4 && (c.w || 0) >= 3) {
+    S.wps = Math.max(1.4, Math.min(3.6, S.wps * 0.8 + ((c.w || 6) / (dur / 1000)) * 0.2));
+    store('wps', S.wps.toFixed(2));
+  }
+  if (S.stats[i]) S.stats[i].ms = dur;
+  if (i >= cues.length - 1) { finish(); return; }
+  if (c.p === 'long') { S.state = 'holding'; S.holdUntil = t + 900; S.holdKind = 'long'; status('Pause…', 'live'); return; }
+  if (c.p === 'applause') { S.state = 'holding'; S.holdUntil = t + 1500; S.holdMax = t + 15000; S.holdKind = 'applause'; S.quietSince = 0; status('Letting the room react…', 'live'); return; }
+  feed(i + 1);
+}
+function tick(){
+  if (!mic.an || S.state === 'idle' || S.state === 'done') return;
+  var db = level(), t = now();
+  mic.db = db;
+  $('vu').style.width = Math.max(0, Math.min(100, (db - mic.floor) * 3)) + '%';
+  var voice = mic.on ? db > mic.thr - 4 : db > mic.thr;
+  if (voice) { mic.offSince = 0; if (!mic.on) { if (!mic.onSince) mic.onSince = t; if (t - mic.onSince > 110) mic.on = true; } }
+  else { mic.onSince = 0; if (mic.on) { if (!mic.offSince) mic.offSince = t; if (t - mic.offSince > silenceMs) mic.on = false; } }
+  if (!mic.on && !voice && db < mic.floor + 6) { mic.floor = mic.floor * 0.995 + db * 0.005; setThr(); }
+  if (S.paused || S.state === 'armed') return;
+  if (mic.on) { S.lastVoice = t; S.voiced += 30; }
+  var st = S.state;
+  if (st === 'prompting') { if (mic.on && !S.speakStart) S.speakStart = t; return; }
+  if (st === 'waiting') {
+    if (mic.on) { S.speakStart = t; S.state = 'speaking'; if (S.stats[S.idx]) S.stats[S.idx].latency = t - S.promptEndAt; return; }
+    if (t - S.waitStart > 4300) {
+      if (S.replays < 2) { S.replays += 1; if (S.stats[S.idx]) S.stats[S.idx].stalls += 1; S.state = 'prompting'; playCue(S.idx); }
+      else { S.state = 'soft'; status('Waiting for you · tap your earbud to hear the line again', 'warn'); }
+    }
+    return;
+  }
+  if (st === 'soft') { if (mic.on) { S.speakStart = t; S.state = 'speaking'; status('Live · line ' + (S.idx + 1), 'live'); } return; }
+  if (st === 'speaking') {
+    var exp = expectedMs(S.idx), el = t - S.speakStart;
+    var silentFor = mic.on ? 0 : (t - S.lastVoice);
+    var c = cues[S.idx] || {};
+    var flowEarly = (c.p === 'none' || !c.p) && el >= exp * FLOW[$('sFlow').value || 'natural'] && S.voiced >= exp * 0.45 && silentFor > 120;
+    if ((silentFor >= silenceMs && S.voiced >= Math.min(exp * 0.35, 1500)) || flowEarly) { lineDone(); return; }
+    if (el > exp * 2.6 + 3000 && silentFor < silenceMs) { lineDone(); return; }
+    if (silentFor > 4300 && S.voiced < Math.min(exp * 0.35, 1500)) { S.state = 'waiting'; S.waitStart = t - 4400; S.speakStart = 0; S.voiced = 0; }
+    return;
+  }
+  if (st === 'holding') {
+    if (S.holdKind === 'applause') {
+      if (db < mic.thr - 2) { if (!S.quietSince) S.quietSince = t; } else S.quietSince = 0;
+      if ((t >= S.holdUntil && S.quietSince && t - S.quietSince > 1100) || t >= S.holdMax) feed(S.idx + 1);
+    } else if (t >= S.holdUntil) { feed(S.idx + 1); }
+  }
+}
+
+function keepAwake(){ try { if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(function(w){ wake = w; }).catch(function(){}); } catch (e) {} }
+document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && S.state !== 'idle' && S.state !== 'done') keepAwake(); });
+
+function setControls(running){
+  $('startBtns').classList.toggle('hide', running);
+  $('runBtns').classList.toggle('hide', !running);
+}
+function mediaHandlers(on){
+  if (!('mediaSession' in navigator)) return;
+  var ms = navigator.mediaSession;
+  var set = function(a, f){ try { ms.setActionHandler(a, on ? f : null); } catch (e) {} };
+  set('play', function(){ remote('play'); });
+  set('pause', function(){ remote('pause'); });
+  set('nexttrack', function(){ remote('next'); });
+  set('previoustrack', function(){ remote('back'); });
+  set('seekforward', function(){ remote('next'); });
+  set('seekbackward', function(){ remote('back'); });
+}
+function remote(a){
+  if (S.state === 'done' || S.state === 'idle') return;
+  if (S.state === 'armed') { if (a !== 'pause') begin(); return; }
+  if (a === 'pause' || a === 'play') { if (S.state === 'soft') { S.replays = 0; S.state = 'prompting'; playCue(S.idx); status('Live · line ' + (S.idx + 1), 'live'); return; } togglePause(); return; }
+  if (a === 'next') { aud.pause(); S.prompting = false; S.paused = false; feed(S.idx + 1); return; }
+  if (a === 'back') { aud.pause(); S.paused = false; S.replays = 0; S.speakStart = 0; S.state = 'prompting'; playCue(S.idx); }
+}
+function togglePause(){
+  if (S.paused) { S.paused = false; $('bPause').textContent = 'Pause'; S.state = 'prompting'; S.speakStart = 0; playCue(S.idx); }
+  else { S.paused = true; aud.pause(); S.prompting = false; $('bPause').textContent = 'Resume'; status('Paused · tap your earbud to resume', 'warn'); }
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = S.paused ? 'paused' : 'playing'; } catch (e) {} }
+}
+
+function run(mode, fromIdx){
+  S.mode = mode; S.stats = []; S.started = false; S.startIdx = fromIdx || 0;
+  unlock();
+  keepAwake();
+  setControls(true);
+  $('report').classList.add('hide');
+  status('Measuring the room · stay quiet for 2 seconds');
+  startMic().then(calibrate).then(function(){
+    mediaHandlers(true);
+    mic.timer = setInterval(tick, 30);
+    S.state = 'armed';
+    show(S.startIdx);
+    status(mode === 'rehearse' ? 'Ready · tap your earbud or the screen to start rehearsing' : 'Ready · tap your earbud or the screen when you step up', 'live');
+  }).catch(function(e){
+    status('Microphone blocked. Allow the mic for this page and try again.', 'warn');
+    setControls(false);
+  });
+}
+function begin(){
+  if (S.state !== 'armed') return;
+  S.t0 = now(); S.started = true;
+  feed(S.startIdx);
+}
+document.addEventListener('click', function(e){
+  if (S.state === 'armed' && !(e.target && e.target.tagName === 'BUTTON') && !(e.target && e.target.tagName === 'SELECT')) begin();
+});
+$('stage').addEventListener('click', function(){ if (S.state === 'armed') begin(); });
+
+function stopAll(){
+  if (mic.timer) clearInterval(mic.timer); mic.timer = null;
+  try { if (mic.stream) mic.stream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
+  try { if (mic.ctx) mic.ctx.close(); } catch (e) {}
+  mic.stream = null; mic.ctx = null; mic.an = null;
+  try { aud.pause(); } catch (e) {}
+  S.prompting = false;
+  mediaHandlers(false);
+  try { if (wake) wake.release(); } catch (e) {} wake = null;
+  $('pocket').classList.add('hide');
+  $('vu').style.width = '0';
+}
+function finish(){
+  var mode = S.mode;
+  S.state = 'done'; S.paused = false;
+  stopAll();
+  setControls(false);
+  $('prog').style.width = '100%';
+  $('bPause').textContent = 'Pause';
+  if (mode === 'listen') { status('Listen-through finished'); show(0); return; }
+  status(mode === 'rehearse' ? 'Rehearsal finished · mic off' : 'Finished · mic off. Great job.', 'live');
+  $('now').textContent = mode === 'rehearse' ? 'Rehearsal complete.' : 'You finished. Take a breath and enjoy the applause.';
+  $('next').textContent = ''; $('note').textContent = '';
+  if (mode === 'rehearse' && S.started) report();
+  S.mode = '';
+}
+function report(){
+  var secs = Math.round((now() - S.t0) / 1000);
+  var words = 0, i;
+  for (i = S.startIdx; i < cues.length; i++) words += cues[i].w || 0;
+  var wpm = secs ? Math.round(words / (secs / 60)) : 0;
+  var rows = [];
+  S.stats.forEach(function(s, k){ if (!s) return; if (s.stalls > 0 || (s.latency && s.latency > 2500)) rows.push('<tr><td>' + (k + 1) + '</td><td>' + esc(cues[k].t) + '</td><td>' + (s.stalls ? s.stalls + ' repeat' + (s.stalls > 1 ? 's' : '') : 'slow start') + '</td></tr>'); });
+  var pace = wpm < 115 ? 'a little slow; try the Tight flow' : (wpm > 165 ? 'fast; slow down and breathe at the pauses' : 'a comfortable speaking pace');
+  var html = '<div class="sub">Rehearsal report</div><div class="big">' + Math.floor(secs / 60) + ':' + ('0' + (secs % 60)).slice(-2) + '</div>' +
+    '<div>About <b>' + wpm + '</b> words a minute, ' + pace + '.</div>' +
+    '<div style="margin-top:6px">' + (rows.length ? rows.length + ' lines to practice:' : 'No stumbles. You are ready.') + '</div>' +
+    (rows.length ? '<table>' + rows.join('') + '</table>' : '') +
+    '<div class="sub" style="margin-top:8px">This report stays on your phone.</div>';
+  $('report').innerHTML = html;
+  $('report').classList.remove('hide');
+}
+
+// Listen-through (no mic)
+function listenNext(){
+  if (S.mode !== 'listen') return;
+  var i = S.idx + 1;
+  if (i >= cues.length) { finish(); return; }
+  var gap = cues[S.idx].p === 'long' || cues[S.idx].p === 'applause' ? 900 : 250;
+  S.idx = i;
+  setTimeout(function(){ if (S.mode !== 'listen') return; show(i); aud.src = urls[i]; aud.play().catch(function(){}); }, gap);
+}
+
+$('bLive').onclick = function(){ run('live', 0); };
+$('bRehearse').onclick = function(){ run('rehearse', 0); };
+$('bFrom').onclick = function(){
+  var n = parseInt(prompt('Start from which line? (1 to ' + cues.length + ')', '1'), 10);
+  if (n >= 1 && n <= cues.length) run('rehearse', n - 1);
+};
+$('bListen').onclick = function(){
+  S.mode = 'listen'; S.idx = 0; S.state = 'listen'; keepAwake(); setControls(true);
+  status('Listening through', 'live'); show(0);
+  aud.src = urls[0]; aud.play().catch(function(){});
+};
+$('bPause').onclick = function(){
+  if (S.mode === 'listen') { if (aud.paused) { aud.play(); $('bPause').textContent = 'Pause'; } else { aud.pause(); $('bPause').textContent = 'Resume'; } return; }
+  if (S.state === 'armed') { begin(); return; }
+  togglePause();
+};
+$('bNext').onclick = function(){
+  if (S.mode === 'listen') { aud.pause(); S.idx = Math.min(cues.length - 1, S.idx); listenNext(); return; }
+  if (S.state === 'armed') { begin(); return; }
+  remote('next');
+};
+$('bBack').onclick = function(){
+  if (S.mode === 'listen') { aud.currentTime = 0; aud.play(); return; }
+  if (S.state === 'armed') { begin(); return; }
+  remote('back');
+};
+$('bEnd').onclick = function(){ if (S.mode === 'listen') { S.mode = ''; aud.pause(); setControls(false); status('Ready'); show(0); return; } finish(); };
+$('bPocket').onclick = function(e){ e.stopPropagation(); $('pocket').classList.remove('hide'); };
+$('pocket').onclick = function(e){ e.stopPropagation(); $('pocket').classList.add('hide'); };
+
+if (!cues.length) { status('This speech has no lines. Submit it again.', 'warn'); return; }
+show(0);
+loadAll().then(afterLoad);
+}
+(function(){
+  var N = 'https://rafa12345lemusrangel.app.n8n.cloud';
+  var id = new URLSearchParams(location.search).get('id') || '';
+  function fail(m){ var s = document.getElementById('status'); s.textContent = m; s.className = 'pill warn'; document.getElementById('loadText').textContent = 'Open the link from your Speech Coach ready page, or reload.'; }
+  if (!id) { fail('No speech selected'); return; }
+  fetch(N + '/webhook/speech-coach-data?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ if (!d || !d.ok) { fail('Speech not found'); return; } SC(d); }).catch(function(){ fail('Could not reach the server. Check your signal and reload.'); });
+})();
+</script>
+</body></html>
