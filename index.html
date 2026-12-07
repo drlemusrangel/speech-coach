@@ -45,7 +45,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
 <main>
   <h1 id="title">Speech Coach</h1>
   <div class="sub" id="meta"></div>
-  <span class="pill" id="status">Getting your audio ready…</span>
+  <span class="pill" id="status">Getting your audio ready…</span> <span class="pill" id="vlock">Voice lock loading…</span>
 
   <div class="card" id="loadCard">
     <div class="sub" id="loadText">Downloading the earpiece audio for every line. Keep this page open.</div>
@@ -92,6 +92,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
       <div><label>Mic sensitivity</label><select id="sSens"><option value="low">Low (noisy room)</option><option value="med" selected>Medium</option><option value="high">High (quiet room)</option></select></div>
       <div><label>Text on screen</label><select id="sText"><option value="on" selected>Show</option><option value="off">Hide</option></select></div>
     </div>
+    <div style="margin-top:10px"><label>Moves to the next line when</label><select id="sAdv"><option value="words" selected>I have said the line's words, in my voice (recommended)</option><option value="pause">I pause after talking (older mode)</option></select></div>
     <div style="margin-top:10px"><label>Microphone</label><select id="sMic"><option value="">Automatic</option></select></div>
     <button id="bMicTest" style="margin-top:10px;width:100%;padding:12px">Test my microphone</button>
     <div class="meter" style="margin-top:8px"><i id="micTestBar"></i></div>
@@ -100,10 +101,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
       <ul class="tips">
         <li>Connect your Bluetooth earbuds first. Turn your phone volume to a soft level you can hear but the room can't.</li>
         <li>Tap <b>Go live</b> and stay quiet for 2 seconds while it measures the room. Then tap your earbud (or the screen) when you're ready, and the first line plays.</li>
-        <li>Say each line after you hear it. When you finish a line, the next one plays. If you pause, it waits for you. If you stall for about 4 seconds, it repeats the line.</li>
+        <li>Say each line after you hear it. The next line plays only after it hears <b>you</b> say the line's words. Other people talking, applause, clatter and background noise never move it forward.</li><li><b>Voice lock</b> uses the same voiceprint as JARVIS, so it recognizes your voice in a crowd, a library or a coffee shop. Other voices are blanked out before anything listens for words.</li><li>If you stall for about 4 seconds, it repeats the line. If you say a line a little differently, it still moves on once you've said most of it and paused.</li>
         <li>Earbuds: <b>tap</b> to pause or resume, <b>double-tap</b> to skip ahead, <b>triple-tap</b> to repeat the line.</li>
         <li>Keep this page open and don't press the power button. Your phone must stay awake to listen. <b>Pocket mode</b> turns the screen black to save battery; tap it to come back.</li>
-        <li>It stops by itself after your last line and turns off the mic. Nothing you say is recorded or sent anywhere.</li>
+        <li>It stops by itself after your last line and turns off the mic. Nothing is recorded or saved: your voice is checked on the phone, and the words are matched live and then thrown away.</li>
         <li><b>Rehearse</b> works the same way and gives you a short pace report at the end. <b>Listen through</b> plays the whole speech so you can learn it.</li>
       </ul>
     </details>
@@ -129,7 +130,7 @@ function diag(ev, d){ try { fetch(DIAG, { method:'POST', headers:{ 'Content-Type
 function wakeCtx(){ try { var AC = window.AudioContext || window.webkitAudioContext; if (!mic.ctx || mic.ctx.state === 'closed') mic.ctx = new AC(); if (mic.ctx.state !== 'running' && mic.ctx.resume) mic.ctx.resume(); } catch (e) {} }
 
 function store(k, v){ try { if (v === undefined) return localStorage.getItem('sc_' + k); localStorage.setItem('sc_' + k, v); } catch (e) { return null; } }
-['sFlow','sSens','sText'].forEach(function(id){ var v = store(id); if (v) $(id).value = v; $(id).addEventListener('change', function(){ store(id, $(id).value); applyText(); }); });
+['sFlow','sSens','sText','sAdv'].forEach(function(id){ var v = store(id); if (v) $(id).value = v; $(id).addEventListener('change', function(){ store(id, $(id).value); applyText(); }); });
 var pw = parseFloat(store('wps')); if (pw > 1.2 && pw < 4) S.wps = pw;
 function applyText(){ var off = $('sText').value === 'off'; $('now').style.visibility = off ? 'hidden' : 'visible'; $('next').style.visibility = off ? 'hidden' : 'visible'; }
 applyText();
@@ -274,6 +275,7 @@ function startMic(){
     mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 1024;
     mic.buf = new Float32Array(mic.an.fftSize);
     src.connect(mic.an);
+    V.carry = new Float32Array(0); startTap(src);
   });
 }
 function level(){
@@ -299,12 +301,143 @@ function calibrate(){
 }
 function setThr(){ mic.thr = Math.max(mic.floor + SENS[$('sSens').value || 'med'], -58); }
 
+// ---------- Voice lock: only Dr. Lemus-Rangel's voice, and only the line's words, move the speech forward ----------
+var VOICE_URL = 'https://rafa12345lemusrangel.app.n8n.cloud/webhook/speech-coach-voice?id=' + encodeURIComponent(SID);
+var MODEL_URL = 'https://huggingface.co/moeru-ai/sherpaw-campplus-zh-en-advanced/resolve/5fc23543ac94200ae77514cf1c40596c5d70f6e8/install/bin/wasm/preload.data';
+var SR = 16000, FRAME = 320, WIN = 0.9, MAXWIN = 1.6, OWNER_MEMORY = 6000;
+var V = { engineOk:false, vp:null, worker:null, pend:{}, rid:0, ring:[], inSeg:false, spf:0, sil:0, verdict:null, lastOwnerAt:-1e9, lastOtherAt:-1e9, busy:false, t:0, lastScore:null, hist:[], vn:0, floor:-70, ws:null, wsOk:false, wsTries:0, out:[], heard:[], partial:[], base:0, carry:new Float32Array(0), tap:null, proc:null, lastOwnSpeechT:0, kt:[], blocked:0 };
+function vlock(txt, warn){ var e = $('vlock'); if (!e) return; e.textContent = txt; e.className = 'pill' + (warn ? ' warn' : ' live'); }
+(function initEngine(){
+  try {
+    var src = "import { loadVirtualData } from 'https://cdn.jsdelivr.net/npm/@sherpaw/preloader@0.3.0/dist/index.js';\n" +
+      "import { createExtractor, initSpeakerIdentificationModule } from 'https://cdn.jsdelivr.net/npm/@sherpaw/speaker-identification@0.3.0/dist/index.js';\n" +
+      "let ex=null;\nasync function model(url){try{const c=await caches.open('jarvis-voice-v1');let r=await c.match(url);if(!r){r=await fetch(url);if(!r.ok)throw new Error('model '+r.status);await c.put(url,r.clone());}return new Uint8Array(await r.arrayBuffer());}catch(e){const r=await fetch(url);if(!r.ok)throw new Error('model '+r.status);return new Uint8Array(await r.arrayBuffer());}}\n" +
+      "onmessage=async e=>{const m=e.data;try{if(m.type==='init'){const mod=await initSpeakerIdentificationModule();loadVirtualData({module:mod,virtualData:{'speaker.onnx':await model(m.url)}});ex=createExtractor(mod,{model:'speaker.onnx',minDurationSeconds:0.4});postMessage({type:'ready',dim:ex.dimension});}else if(m.type==='embed'){const v=ex.extract(m.samples," + SR + ");postMessage({type:'emb',id:m.id,v},[v.buffer]);}}catch(err){postMessage({type:'error',id:m.id,msg:String(err&&err.message||err)});}};";
+    V.worker = new Worker(URL.createObjectURL(new Blob([src], { type:'text/javascript' })), { type:'module' });
+    V.worker.onmessage = function(e){ var m = e.data;
+      if (m.type === 'ready') { V.engineOk = true; diag('vl_engine', { dim: m.dim }); vlockIdle(); }
+      else if (m.type === 'emb') { if (V.pend[m.id]) { V.pend[m.id].res(m.v); delete V.pend[m.id]; } }
+      else if (m.type === 'error') { if (m.id && V.pend[m.id]) { V.pend[m.id].rej(new Error(m.msg)); delete V.pend[m.id]; } else { diag('vl_engine_failed', { msg: m.msg }); vlock('Voice lock could not load · words-only mode', true); } } };
+    V.worker.postMessage({ type:'init', url: MODEL_URL });
+    vlock('Voice lock loading…', false);
+  } catch (e) { diag('vl_engine_failed', { msg: String(e && e.message || e) }); vlock('Voice lock unavailable on this browser · words-only mode', true); }
+})();
+function vlockIdle(){ if (S.state === 'idle' || S.state === 'done') vlock(V.engineOk ? 'Voice lock ready · listens only to you' : 'Voice lock loading…', false); }
+function embed(samples){ return new Promise(function(res, rej){ var id = ++V.rid; V.pend[id] = { res:res, rej:rej }; V.worker.postMessage({ type:'embed', id:id, samples:samples }, [samples.buffer]); setTimeout(function(){ if (V.pend[id]) { delete V.pend[id]; rej(new Error('timeout')); } }, 4000); }); }
+function vnorm(v){ var s = 0, i; for (i = 0; i < v.length; i++) s += v[i] * v[i]; s = Math.sqrt(s) || 1; var o = new Float32Array(v.length); for (i = 0; i < v.length; i++) o[i] = v[i] / s; return o; }
+function vscore(e){ var n = vnorm(e), best = -1, sum = 0; V.vp.embs.forEach(function(p){ var d = 0; for (var i = 0; i < n.length; i++) d += n[i] * p[i]; sum += d; if (d > best) best = d; }); return V.vp.embs.length ? 0.5 * best + 0.5 * sum / V.vp.embs.length : 0; }
+function gateOn(){ return !!(V.vp && V.engineOk && $('sAdv').value === 'words'); }
+
+function vad(fr){ var s = 0; for (var i = 0; i < fr.length; i++) s += fr[i] * fr[i]; var db = 10 * Math.log10(s / fr.length + 1e-10);
+  V.hist.push(db); if (V.hist.length > 150) V.hist.shift();
+  if (++V.vn % 5 === 0) { var srt = V.hist.slice().sort(function(a, b){ return a - b; }); V.floor = Math.max(-80, srt[Math.floor(srt.length * 0.1)]); }
+  return db > V.floor + 8 && db > -58; }
+function check(){
+  if (V.busy || !V.inSeg) return;
+  var voiced = V.ring.filter(function(r){ return r.sp; }).map(function(r){ return r.fr; });
+  var n = voiced.length * FRAME; if (n < SR * WIN) return;
+  V.busy = true;
+  var take = Math.min(n, SR * MAXWIN), all = new Float32Array(take), o = take;
+  for (var i = voiced.length - 1; i >= 0 && o > 0; i--) { var f = voiced[i], k = Math.min(o, FRAME); all.set(f.subarray(FRAME - k), o - k); o -= k; }
+  embed(all).then(function(e){
+    var s = vscore(e); V.lastScore = s; var own = s >= V.vp.threshold;
+    V.verdict = own ? 'owner' : 'other';
+    if (own) { V.lastOwnerAt = Date.now(); S.ownerHits = (S.ownerHits || 0) + 1; } else { V.lastOtherAt = Date.now(); skipHeard(); }
+    if (S.state !== 'idle' && S.state !== 'done') vlock(own ? 'Voice lock ON · you (' + Math.round(s * 100) + '% match)' : 'Other voice ignored (' + Math.round(s * 100) + '% match)', !own);
+  }).catch(function(){}).then(function(){ V.busy = false; });
+}
+function frameIn(fr){
+  V.t++;
+  var sp = vad(fr);
+  V.ring.push({ fr:fr, sp:sp }); if (V.ring.length > MAXWIN * SR / FRAME * 1.6) V.ring.shift();
+  if (sp) { V.spf++; V.sil = 0; if (!V.inSeg && V.spf >= 3) { V.inSeg = true; V.verdict = null; } }
+  else { V.sil++; if (V.sil > 15) { if (V.inSeg) V.ring = V.ring.slice(-10); V.inSeg = false; V.spf = 0; } }
+  var g = gateOn();
+  if (V.inSeg && V.t % 10 === 0 && g) check();
+  // Is it him talking right now? (with no voiceprint, any voice counts)
+  var mine = sp && V.inSeg && (!g || V.verdict !== 'other');
+  if (mine) V.lastOwnSpeechT = Date.now();
+  if (sp && V.inSeg && g && V.verdict === 'other') V.blocked++;
+  // Stream to the word listener: other voices and idle time go out as silence
+  var active = S.state !== 'idle' && S.state !== 'done' && S.state !== 'armed' && !S.paused;
+  var mute = !active || (g && V.inSeg && V.verdict === 'other');
+  V.out.push(mute ? new Float32Array(FRAME) : fr);
+  if (V.out.length >= 5) { var chunk = V.out; V.out = []; sendStt(chunk); }
+}
+function feedPcm(x){
+  if (!mic.ctx) return;
+  var ratio = mic.ctx.sampleRate / SR;
+  if (ratio !== 1) { var n = Math.floor(x.length / ratio), y = new Float32Array(n); for (var i = 0; i < n; i++) { var p = i * ratio, j = Math.floor(p), f = p - j; y[i] = x[j] * (1 - f) + (x[Math.min(j + 1, x.length - 1)] || 0) * f; } x = y; }
+  var m = new Float32Array(V.carry.length + x.length); m.set(V.carry); m.set(x, V.carry.length); var o = 0;
+  while (m.length - o >= FRAME) { frameIn(m.slice(o, o + FRAME)); o += FRAME; }
+  V.carry = m.slice(o);
+}
+function startTap(src){
+  var ctx = mic.ctx;
+  var useSP = function(){ try { var sp = ctx.createScriptProcessor(2048, 1, 1); sp.onaudioprocess = function(e){ feedPcm(e.inputBuffer.getChannelData(0).slice(0)); }; var g = ctx.createGain(); g.gain.value = 0; src.connect(sp); sp.connect(g); g.connect(ctx.destination); V.proc = sp; } catch (e) { diag('vl_tap_failed', { msg: String(e && e.message || e) }); } };
+  if (ctx.audioWorklet && window.AudioWorkletNode) {
+    var w = "class Tap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('tap',Tap);";
+    ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([w], { type:'text/javascript' }))).then(function(){
+      if (mic.ctx !== ctx) return;
+      var t = new AudioWorkletNode(ctx, 'tap'); t.port.onmessage = function(e){ feedPcm(e.data); };
+      var g = ctx.createGain(); g.gain.value = 0; src.connect(t); t.connect(g); g.connect(ctx.destination); V.tap = t;
+    }).catch(function(){ useSP(); });
+  } else useSP();
+}
+
+// ---------- Word listener (ElevenLabs realtime, fed only the voice-locked audio) ----------
+function b64pcm(frames){ var n = frames.length * FRAME, u = new Uint8Array(n * 2), k = 0; frames.forEach(function(f){ for (var i = 0; i < f.length; i++) { var v = Math.max(-1, Math.min(1, f[i])); v = v < 0 ? v * 32768 : v * 32767; v = v | 0; u[k++] = v & 255; u[k++] = (v >> 8) & 255; } }); var s = ''; for (var i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); }
+function sendStt(frames){ if (!V.ws || !V.wsOk || V.ws.readyState !== 1) return; try { V.ws.send(JSON.stringify({ message_type:'input_audio_chunk', audio_base_64: b64pcm(frames), commit:false, sample_rate: SR })); } catch (e) {} }
+function keyterms(){ var seen = {}, out = []; cues.forEach(function(c){ String(c.t || '').split(/\s+/).forEach(function(w){ w = w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''); if (w.length < 4 || !/^[A-Z]/.test(w)) return; var k = w.toLowerCase(); if (seen[k]) return; seen[k] = 1; out.push(w); }); }); return out.slice(0, 50); }
+function openStt(){
+  if ($('sAdv').value !== 'words') return Promise.resolve();
+  return fetch(VOICE_URL, { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.vp && j.vp.embs && j.vp.embs.length && !V.vp) { V.vp = { embs: j.vp.embs.map(function(e){ return vnorm(e); }), threshold: Number(j.vp.threshold) || 0.38 }; diag('vl_voiceprint', { n: V.vp.embs.length, th: V.vp.threshold }); }
+    if (!j || !j.token) { diag('stt_no_token', {}); vlock('Word listener unavailable · using pause detection', true); return; }
+    var q = 'model_id=scribe_v2_realtime&audio_format=pcm_16000&language_code=en&commit_strategy=vad&vad_silence_threshold_secs=0.8&token=' + encodeURIComponent(j.token);
+    var ws = new WebSocket('wss://api.elevenlabs.io/v1/speech-to-text/realtime?' + q); V.ws = ws;
+    ws.onmessage = function(e){ var m; try { m = JSON.parse(e.data); } catch (x) { return; }
+      var t = m.message_type;
+      if (t === 'session_started') { V.wsOk = true; V.wsTries = 0; diag('stt_open', { vp: !!V.vp, engine: V.engineOk }); var kt = keyterms(); if (kt.length) try { ws.send(JSON.stringify({ message_type:'update_keyterms', keyterms: kt })); } catch (x) {} }
+      else if (t === 'partial_transcript') { if (otherTalking()) { V.partial = []; skipHeard(); return; } var pt = toks(m.text); if (pt.length !== V.partial.length) V.lastWordsT = Date.now(); V.partial = pt; }
+      else if (t === 'committed_transcript' || t === 'committed_transcript_with_timestamps') { if (m.text && !otherTalking()) { V.heard = V.heard.concat(toks(m.text)); V.lastWordsT = Date.now(); } V.partial = []; if (V.heard.length > 4000) { var cut = V.heard.length - 2000; V.heard = V.heard.slice(cut); V.base = Math.max(0, V.base - cut); } }
+      else if (/error/.test(t || '')) { diag('stt_error', { type: t, msg: String(m.error || m.message || '').slice(0, 200) }); } };
+    ws.onclose = function(ev){ V.wsOk = false; if (V.ws !== ws) return; V.ws = null; var live = S.state !== 'idle' && S.state !== 'done';
+      diag('stt_closed', { code: ev.code, live: live });
+      if (live && V.wsTries < 6) { V.wsTries++; setTimeout(function(){ if (S.state !== 'idle' && S.state !== 'done' && !V.ws) openStt(); }, 800); } };
+  }).catch(function(e){ diag('stt_fail', { msg: String(e && e.message || e) }); vlock('Word listener unavailable · using pause detection', true); });
+}
+function closeStt(){ var ws = V.ws; V.ws = null; V.wsOk = false; try { if (ws) ws.close(); } catch (e) {} }
+
+// ---------- Word matching ----------
+var NUMW = { zero:'0', one:'1', two:'2', three:'3', four:'4', five:'5', six:'6', seven:'7', eight:'8', nine:'9', ten:'10', eleven:'11', twelve:'12', thirteen:'13', fourteen:'14', fifteen:'15', sixteen:'16', seventeen:'17', eighteen:'18', nineteen:'19', twenty:'20', thirty:'30', forty:'40', fifty:'50', sixty:'60', seventy:'70', eighty:'80', ninety:'90', hundred:'100', dr:'doctor', mr:'mister', st:'saint', ok:'okay' };
+function toks(s){ return String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/%/g, ' percent ').replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean).map(function(w){ return NUMW[w] || w; }); }
+function lev(a, b){ var m = a.length, n = b.length, p = [], i, j; for (j = 0; j <= n; j++) p[j] = j; for (i = 1; i <= m; i++) { var c = [i]; for (j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
+function weq(a, b){ if (a === b) return true; var mn = Math.min(a.length, b.length); if (mn < 4) return false; var d = lev(a, b); return d <= 1 || (mn >= 7 && d <= 2) || (mn >= 6 && a.slice(0, 5) === b.slice(0, 5)); }
+function lineWords(i){ var c = cues[i]; if (!c) return []; if (!c._w) c._w = toks(c.t); return c._w; }
+function matchLine(i){
+  var L = lineWords(i), all = V.heard.concat(V.partial); if (V.base > all.length) V.base = all.length;
+  var off = Math.max(V.base, all.length - 60), H = all.slice(off), n = L.length, m = H.length, a, b;
+  if (!n) return { ok:true, k:0, n:0, end: all.length - 1 };
+  var dp = []; for (a = 0; a <= n; a++) { dp[a] = []; for (b = 0; b <= m; b++) dp[a][b] = 0; }
+  for (a = 1; a <= n; a++) for (b = 1; b <= m; b++) dp[a][b] = weq(L[a - 1], H[b - 1]) ? dp[a - 1][b - 1] + 1 : Math.max(dp[a - 1][b], dp[a][b - 1]);
+  var pairs = []; a = n; b = m;
+  while (a > 0 && b > 0) { if (weq(L[a - 1], H[b - 1]) && dp[a][b] === dp[a - 1][b - 1] + 1) { pairs.push([a - 1, b - 1]); a--; b--; } else if (dp[a - 1][b] >= dp[a][b - 1]) a--; else b--; }
+  var k = pairs.length, endIdx = -1, endOk = false;
+  pairs.forEach(function(p){ if (p[0] === n - 1 || (n >= 4 && p[0] === n - 2)) endOk = true; if (p[1] > endIdx) endIdx = p[1]; });
+  var need = n <= 2 ? n : (n <= 4 ? n - 1 : Math.ceil(n * 0.6));
+  return { ok: k >= need && endOk, k:k, n:n, end: endIdx >= 0 ? off + endIdx : -1 };
+}
+function otherTalking(){ return gateOn() && ((V.inSeg && V.verdict === 'other') || (Date.now() - V.lastOtherAt < 1200 && V.lastOtherAt > V.lastOwnerAt)); }
+function ownerOk(){ if (!gateOn()) return true; return (S.ownerHits || 0) > 0 || (Date.now() - V.lastOwnerAt) < OWNER_MEMORY; }
+function skipHeard(){ V.base = V.heard.length + V.partial.length; }
+
 // ---------- Engine ----------
 function now(){ return Date.now(); }
 function expectedMs(i){ var c = cues[i] || {}; return Math.max(700, ((c.w || 6) / S.wps) * 1000); }
 function feed(i){
   if (i >= cues.length) { finish(); return; }
-  S.idx = i; S.state = 'prompting'; S.speakStart = 0; S.voiced = 0; S.lastVoice = 0; S.replays = 0; S.waitStart = 0;
+  S.idx = i; S.state = 'prompting'; S.speakStart = 0; S.voiced = 0; S.lastVoice = 0; S.replays = 0; S.waitStart = 0; S.ownerHits = 0; S.matchAt = 0; S.notOwnerLogged = false;
   if (!S.stats[i]) S.stats[i] = { stalls:0, latency:null, ms:null };
   show(i);
   status(S.mode === 'rehearse' ? 'Rehearsing · line ' + (i + 1) : 'Live · line ' + (i + 1), 'live');
@@ -314,6 +447,12 @@ function onPromptEnded(){
   if (S.state !== 'prompting' || S.paused) return;
   S.promptEndAt = now();
   if (S.speakStart) { S.state = 'speaking'; } else { S.state = 'waiting'; S.waitStart = now(); }
+}
+function advWords(r, how){
+  if (r.end >= 0) V.base = r.end + 1;
+  S.matchAt = 0;
+  if (how !== 'words' || S.idx % 10 === 0) diag('adv', { line: S.idx + 1, k: r.k, n: r.n, how: how, score: V.lastScore && +V.lastScore.toFixed(2), blocked: V.blocked, gate: gateOn() });
+  lineDone();
 }
 function lineDone(){
   var i = S.idx, c = cues[i] || {}, t = now();
@@ -343,22 +482,41 @@ function tick(){
   else { mic.onSince = 0; if (mic.on) { if (!mic.offSince) mic.offSince = t; if (t - mic.offSince > silenceMs) mic.on = false; } }
   if (!mic.on && !voice && db < mic.floor + 6) { mic.floor = mic.floor * 0.995 + db * 0.005; setThr(); }
   if (S.paused || S.state === 'armed') return;
-  if (mic.on) { S.lastVoice = t; S.voiced += 30; }
+  var wordsMode = $('sAdv').value === 'words', useWords = wordsMode && V.wsOk, g = wordsMode && gateOn();
+  var spk = g ? (t - V.lastOwnSpeechT) < 260 : mic.on;
+  if (useWords && (t - (V.lastWordsT || 0)) < 450) spk = true;
+  if (spk) { S.lastVoice = t; S.voiced += 30; }
   var st = S.state;
-  if (st === 'prompting') { if (mic.on && !S.speakStart) S.speakStart = t; return; }
+  if (st === 'prompting') { if (spk && !S.speakStart) S.speakStart = t; return; }
   if (st === 'waiting') {
-    if (mic.on) { S.speakStart = t; S.state = 'speaking'; if (S.stats[S.idx]) S.stats[S.idx].latency = t - S.promptEndAt; return; }
+    if (spk) { S.speakStart = t; S.state = 'speaking'; if (S.stats[S.idx]) S.stats[S.idx].latency = t - S.promptEndAt; return; }
     if (t - S.waitStart > 4300) {
       if (S.replays < 2) { S.replays += 1; if (S.stats[S.idx]) S.stats[S.idx].stalls += 1; S.state = 'prompting'; playCue(S.idx); }
       else { S.state = 'soft'; status('Waiting for you · tap your earbud to hear the line again', 'warn'); }
     }
     return;
   }
-  if (st === 'soft') { if (mic.on) { S.speakStart = t; S.state = 'speaking'; status('Live · line ' + (S.idx + 1), 'live'); } return; }
+  if (st === 'soft') { if (spk) { S.speakStart = t; S.state = 'speaking'; status('Live · line ' + (S.idx + 1), 'live'); } return; }
   if (st === 'speaking') {
     var exp = expectedMs(S.idx), el = t - S.speakStart;
-    var silentFor = mic.on ? 0 : (t - S.lastVoice);
+    var silentFor = spk ? 0 : (t - S.lastVoice);
     var c = cues[S.idx] || {};
+    if (useWords) {
+      var r = matchLine(S.idx), oo = ownerOk();
+      if (r.ok && oo) {
+        if (!S.matchAt) S.matchAt = t;
+        var dly = { tight:0, natural:250, relaxed:600 }[$('sFlow').value || 'natural'];
+        if ((t - S.matchAt >= dly && !spk) || t - S.matchAt >= dly + 1200) advWords(r, 'words');
+        return;
+      }
+      if (r.ok && !oo && !S.notOwnerLogged) { S.notOwnerLogged = true; diag('not_owner', { line: S.idx + 1, score: V.lastScore && +V.lastScore.toFixed(2) }); }
+      if (silentFor >= 1600 && S.voiced >= exp * 0.5 && oo && r.k >= Math.max(1, Math.ceil(r.n * 0.45))) { advWords(r, 'close'); return; }
+      if (silentFor > 4300) {
+        if (S.replays < 2) { S.replays += 1; if (S.stats[S.idx]) S.stats[S.idx].stalls += 1; diag('stall', { line: S.idx + 1, k: r.k, n: r.n }); S.state = 'prompting'; S.speakStart = 0; S.voiced = 0; playCue(S.idx); }
+        else { S.state = 'soft'; status('Waiting for you · tap your earbud to hear the line, double-tap to skip', 'warn'); }
+      }
+      return;
+    }
     var flowEarly = (c.p === 'none' || !c.p) && el >= exp * FLOW[$('sFlow').value || 'natural'] && S.voiced >= exp * 0.45 && silentFor > 120;
     if ((silentFor >= silenceMs && S.voiced >= Math.min(exp * 0.35, 1500)) || flowEarly) { lineDone(); return; }
     if (el > exp * 2.6 + 3000 && silentFor < silenceMs) { lineDone(); return; }
@@ -395,7 +553,7 @@ function remote(a){
   if (S.state === 'done' || S.state === 'idle') return;
   if (S.state === 'armed') { if (a !== 'pause') begin(); return; }
   if (a === 'pause' || a === 'play') { if (S.state === 'soft') { S.replays = 0; S.state = 'prompting'; playCue(S.idx); status('Live · line ' + (S.idx + 1), 'live'); return; } togglePause(); return; }
-  if (a === 'next') { aud.pause(); S.prompting = false; S.paused = false; feed(S.idx + 1); return; }
+  if (a === 'next') { skipHeard(); aud.pause(); S.prompting = false; S.paused = false; feed(S.idx + 1); return; }
   if (a === 'back') { aud.pause(); S.paused = false; S.replays = 0; S.speakStart = 0; S.state = 'prompting'; playCue(S.idx); }
 }
 function togglePause(){
@@ -406,15 +564,16 @@ function togglePause(){
 
 function run(mode, fromIdx){
   S.mode = mode; S.stats = []; S.started = false; S.startIdx = fromIdx || 0;
-  mic.lv = null;
+  mic.lv = null; V.heard = []; V.partial = []; V.base = 0; V.blocked = 0; V.wsTries = 0; S.ownerHits = 0;
   wakeCtx();
   unlock();
   keepAwake();
   setControls(true);
   $('report').classList.add('hide');
   status('Measuring the room · stay quiet for 2 seconds');
-  startMic().then(calibrate).then(function(){
+  startMic().then(function(){ openStt(); return calibrate(); }).then(function(){
     mediaHandlers(true);
+    vlock($('sAdv').value !== 'words' ? 'Older mode · moves on when you pause' : (gateOn() ? 'Voice lock ON · listening only to you' : (V.engineOk ? 'No voiceprint found · words only' : 'Voice lock loading · words only for now')), !($('sAdv').value !== 'words' || gateOn()));
     mic.timer = setInterval(tick, 30);
     S.state = 'armed';
     show(S.startIdx);
@@ -427,7 +586,7 @@ function run(mode, fromIdx){
 }
 function begin(){
   if (S.state !== 'armed') return;
-  S.t0 = now(); S.started = true;
+  S.t0 = now(); S.started = true; skipHeard();
   wakeCtx();
   feed(S.startIdx);
 }
@@ -437,6 +596,7 @@ document.addEventListener('click', function(e){
 $('stage').addEventListener('click', function(){ if (S.state === 'armed') begin(); });
 
 function stopAll(){
+  closeStt(); V.tap = null; V.proc = null; V.out = [];
   if (mic.timer) clearInterval(mic.timer); mic.timer = null;
   try { if (mic.stream) mic.stream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
   try { if (mic.ctx) mic.ctx.close(); } catch (e) {}
@@ -455,6 +615,7 @@ function finish(){
   setControls(false);
   $('prog').style.width = '100%';
   $('bPause').textContent = 'Pause';
+  vlockIdle();
   if (mode === 'listen') { status('Listen-through finished'); show(0); return; }
   status(mode === 'rehearse' ? 'Rehearsal finished · mic off' : 'Finished · mic off. Great job.', 'live');
   $('now').textContent = mode === 'rehearse' ? 'Rehearsal complete.' : 'You finished. Take a breath and enjoy the applause.';
