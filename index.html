@@ -47,6 +47,12 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
   <div class="sub" id="meta"></div>
   <span class="pill" id="status">Getting your audio ready…</span> <span class="pill" id="vlock">Voice lock loading…</span>
 
+  <div class="card" id="libCard">
+    <label>My speeches · pick one to load it</label>
+    <select id="sLib"><option value="">Loading your speeches…</option></select>
+    <div class="sub" id="libInfo" style="margin-top:6px"></div>
+  </div>
+
   <div class="card" id="loadCard">
     <div class="sub" id="loadText">Downloading the earpiece audio for every line. Keep this page open.</div>
     <div class="bar"><i id="loadBar"></i></div>
@@ -81,6 +87,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
     <div class="row">
       <button id="bPocket">Pocket mode</button>
       <button class="red" id="bEnd">End</button>
+    </div>
+    <div class="row" style="grid-template-columns:1fr">
+      <button class="green" id="bRestart">Start over from line 1</button>
     </div>
   </div>
 
@@ -442,6 +451,40 @@ function otherTalking(){ return gateOn() && ((V.inSeg && V.verdict === 'other') 
 function ownerOk(){ if (!gateOn()) return true; if ((S.ownerHits || 0) > 0 || (Date.now() - V.lastOwnerAt) < OWNER_MEMORY) return true; return !(V.verdict === 'other' || (Date.now() - V.lastOtherAt) < 1500); }
 function skipHeard(){ V.pendBase = V.partial.length; V.base = V.heard.length + V.partial.length; }
 
+// ---------- My speeches (library) + what I've used ----------
+function usedAll(){ try { return JSON.parse(store('used') || '{}') || {}; } catch (e) { return {}; } }
+function markUsed(extra){ try { var u = usedAll(), r = u[SID] || { n:0 }; r.t = new Date().toISOString(); r.title = D.title || r.title; if (extra === 'start') r.n = (r.n || 0) + 1; if (extra === 'done') r.done = r.t; u[SID] = r; store('used', JSON.stringify(u)); store('lastid', SID); } catch (e) {} }
+function fmtDay(s){ try { var d = new Date(s); return d.toLocaleDateString(undefined, { month:'short', day:'numeric' }); } catch (e) { return ''; } }
+function loadLibrary(){
+  var sel = $('sLib');
+  fetch('https://rafa12345lemusrangel.app.n8n.cloud/webhook/speech-coach-list?id=' + encodeURIComponent(SID), { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(j){
+    if (!j || !j.ok || !j.speeches) throw new Error('none');
+    var u = usedAll(); sel.innerHTML = '';
+    j.speeches.forEach(function(s){
+      var o = document.createElement('option'); o.value = s.id;
+      var used = u[s.id];
+      o.textContent = s.title + ' · ' + s.minutes + ' min · added ' + fmtDay(s.created) + (used ? ' · used ' + fmtDay(used.t) + (used.n > 1 ? ' (' + used.n + 'x)' : '') : '');
+      if (s.id === SID) o.selected = true;
+      sel.appendChild(o);
+    });
+    $('libInfo').textContent = j.speeches.length + ' saved speeches. New ones from the Speech Coach form appear here automatically.';
+  }).catch(function(){ sel.innerHTML = '<option value="' + esc(SID) + '">' + esc(D.title || 'This speech') + '</option>'; $('libInfo').textContent = 'Could not load your list right now. Reload to try again.'; });
+}
+$('sLib').addEventListener('change', function(){
+  var v = $('sLib').value; if (!v || v === SID) return;
+  if (S.state !== 'idle' && S.state !== 'done' && S.mode) { $('sLib').value = SID; status('End this run first, then pick another speech', 'warn'); return; }
+  store('lastid', v); location.href = location.pathname + '?id=' + encodeURIComponent(v);
+});
+function restart(){
+  diag('restart', { mode: S.mode || 'live', line: S.idx + 1 });
+  if (S.mode === 'listen') { aud.pause(); S.idx = 0; show(0); aud.src = urls[0]; aud.play().catch(function(){}); $('bPause').textContent = 'Pause'; return; }
+  var m = S.mode || 'live';
+  S.state = 'done'; S.paused = false; S.prompting = false;
+  stopAll(); $('bPause').textContent = 'Pause'; $('report').classList.add('hide');
+  run(m, 0);
+}
+$('bRestart').onclick = function(e){ e.stopPropagation(); restart(); };
+
 // ---------- Engine ----------
 function now(){ return Date.now(); }
 function expectedMs(i){ var c = cues[i] || {}; return Math.max(700, ((c.w || 6) / S.wps) * 1000); }
@@ -604,7 +647,7 @@ function run(mode, fromIdx){
 }
 function begin(){
   if (S.state !== 'armed') return;
-  S.t0 = now(); S.started = true; skipHeard(); diag('begin', { line: S.startIdx + 1 });
+  S.t0 = now(); S.started = true; skipHeard(); markUsed('start'); diag('begin', { line: S.startIdx + 1 });
   wakeCtx();
   feed(S.startIdx);
 }
@@ -639,6 +682,8 @@ function finish(){
   $('now').textContent = mode === 'rehearse' ? 'Rehearsal complete.' : 'You finished. Take a breath and enjoy the applause.';
   $('next').textContent = ''; $('note').textContent = '';
   if (mode === 'rehearse' && S.started) report();
+  if (S.started && S.idx >= cues.length - 1) markUsed('done');
+  $('bLive').textContent = 'Start over · Go live'; $('bRehearse').textContent = 'Rehearse again';
   S.mode = '';
 }
 function report(){
@@ -700,11 +745,14 @@ $('pocket').onclick = function(e){ e.stopPropagation(); $('pocket').classList.ad
 
 if (!cues.length) { status('This speech has no lines. Submit it again.', 'warn'); return; }
 show(0);
+store('lastid', SID);
+loadLibrary();
 loadAll().then(afterLoad);
 }
 (function(){
   var N = 'https://rafa12345lemusrangel.app.n8n.cloud';
   var id = new URLSearchParams(location.search).get('id') || '';
+  if (!id) { try { id = localStorage.getItem('sc_lastid') || ''; } catch (e) {} if (id) { try { history.replaceState(null, '', location.pathname + '?id=' + encodeURIComponent(id)); } catch (e) {} } }
   function fail(m){ var s = document.getElementById('status'); s.textContent = m; s.className = 'pill warn'; document.getElementById('loadText').textContent = 'Open the link from your Speech Coach ready page, or reload.'; }
   if (!id) { fail('No speech selected'); return; }
   fetch(N + '/webhook/speech-coach-data?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ if (!d || !d.ok) { fail('Speech not found'); return; } SC(d); }).catch(function(){ fail('Could not reach the server. Check your signal and reload.'); });
