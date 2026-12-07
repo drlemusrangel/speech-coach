@@ -578,6 +578,7 @@ function togglePause(){
 }
 
 function run(mode, fromIdx){
+  diag('start', { mode: mode, from: fromIdx || 0 });
   S.mode = mode; S.stats = []; S.started = false; S.startIdx = fromIdx || 0;
   mic.lv = null; V.heard = []; V.partial = []; V.base = 0; V.blocked = 0; V.wsTries = 0; S.ownerHits = 0;
   wakeCtx();
@@ -585,13 +586,15 @@ function run(mode, fromIdx){
   keepAwake();
   setControls(true);
   $('report').classList.add('hide');
-  status('Measuring the room · stay quiet for 2 seconds');
+  status('Starting the microphone… then stay quiet for 2 seconds', 'live');
+  $('now').textContent = 'Getting ready… stay quiet for 2 seconds.'; $('note').textContent = '';
   startMic().then(function(){ openStt(); return calibrate(); }).then(function(){
     mediaHandlers(true);
     vlock($('sAdv').value !== 'words' ? 'Older mode · moves on when you pause' : (gateOn() ? 'Voice lock ON · listening only to you' : (V.engineOk ? 'No voiceprint found · words only' : 'Voice lock loading · words only for now')), !($('sAdv').value !== 'words' || gateOn()));
     mic.timer = setInterval(tick, 30);
     S.state = 'armed';
     show(S.startIdx);
+    $('note').innerHTML = '<span style="display:block;font-size:20px;font-weight:700;color:#3fbf7f;margin-top:6px">▶ Tap this box (or tap your earbud) to hear your first line</span>';
     status(mode === 'rehearse' ? 'Ready · tap your earbud or the screen to start rehearsing' : 'Ready · tap your earbud or the screen when you step up', 'live');
   }).catch(function(e){
     diag('mic_error', { name: e && e.name, msg: e && e.message });
@@ -601,7 +604,7 @@ function run(mode, fromIdx){
 }
 function begin(){
   if (S.state !== 'armed') return;
-  S.t0 = now(); S.started = true; skipHeard();
+  S.t0 = now(); S.started = true; skipHeard(); diag('begin', { line: S.startIdx + 1 });
   wakeCtx();
   feed(S.startIdx);
 }
