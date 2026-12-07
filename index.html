@@ -92,6 +92,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px 4px;bord
       <div><label>Mic sensitivity</label><select id="sSens"><option value="low">Low (noisy room)</option><option value="med" selected>Medium</option><option value="high">High (quiet room)</option></select></div>
       <div><label>Text on screen</label><select id="sText"><option value="on" selected>Show</option><option value="off">Hide</option></select></div>
     </div>
+    <div style="margin-top:10px"><label>Microphone</label><select id="sMic"><option value="">Automatic</option></select></div>
+    <button id="bMicTest" style="margin-top:10px;width:100%;padding:12px">Test my microphone</button>
+    <div class="meter" style="margin-top:8px"><i id="micTestBar"></i></div>
+    <div class="sub" id="micTestOut" style="margin-top:6px">Tap Test my microphone and say a few words.</div>
     <details style="margin-top:12px"><summary>How it works and earbud controls</summary>
       <ul class="tips">
         <li>Connect your Bluetooth earbuds first. Turn your phone volume to a soft level you can hear but the room can't.</li>
@@ -117,14 +121,47 @@ var S = { mode:'', idx:0, state:'idle', paused:false, wps:2.2, speakStart:0, las
 var mic = { stream:null, ctx:null, an:null, buf:null, floor:-60, thr:-45, on:false, onSince:0, offSince:0, timer:null, db:-90 };
 var wake = null;
 var FLOW = { relaxed:1.15, natural:0.95, tight:0.82 };
-var SENS = { low:16, med:11, high:7 };
+var SENS = { low:14, med:9, high:6 };
 var silenceMs = 320;
+var DIAG = 'https://rafa12345lemusrangel.app.n8n.cloud/webhook/speech-coach-diag';
+var SID = new URLSearchParams(location.search).get('id') || '';
+function diag(ev, d){ try { fetch(DIAG, { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:'j=' + encodeURIComponent(JSON.stringify({ id:SID, ev:ev, d:d || {}, ua:navigator.userAgent })), keepalive:true }).catch(function(){}); } catch (e) {} }
+function wakeCtx(){ try { var AC = window.AudioContext || window.webkitAudioContext; if (!mic.ctx || mic.ctx.state === 'closed') mic.ctx = new AC(); if (mic.ctx.state !== 'running' && mic.ctx.resume) mic.ctx.resume(); } catch (e) {} }
 
 function store(k, v){ try { if (v === undefined) return localStorage.getItem('sc_' + k); localStorage.setItem('sc_' + k, v); } catch (e) { return null; } }
 ['sFlow','sSens','sText'].forEach(function(id){ var v = store(id); if (v) $(id).value = v; $(id).addEventListener('change', function(){ store(id, $(id).value); applyText(); }); });
 var pw = parseFloat(store('wps')); if (pw > 1.2 && pw < 4) S.wps = pw;
 function applyText(){ var off = $('sText').value === 'off'; $('now').style.visibility = off ? 'hidden' : 'visible'; $('next').style.visibility = off ? 'hidden' : 'visible'; }
 applyText();
+function listMics(){ try { navigator.mediaDevices.enumerateDevices().then(function(ds){ var sel = $('sMic'), cur = store('mic') || ''; sel.innerHTML = '<option value="">Automatic</option>'; ds.filter(function(d){ return d.kind === 'audioinput'; }).forEach(function(d, k){ var o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('Microphone ' + (k + 1)); if (d.deviceId === cur) o.selected = true; sel.appendChild(o); }); }).catch(function(){}); } catch (e) {} }
+$('sMic').addEventListener('change', function(){ store('mic', $('sMic').value); });
+$('bMicTest').onclick = function(){
+  if (S.state !== 'idle' && S.state !== 'done') { $('micTestOut').textContent = 'End the run first, then test.'; return; }
+  var out = $('micTestOut'), bar = $('micTestBar');
+  wakeCtx();
+  out.textContent = 'Starting the microphone...';
+  startMic().then(function(){
+    var vals = [], peak = -200, heard = false, t0 = Date.now();
+    var iv = setInterval(function(){
+      var db = level(); vals.push(db); if (db > peak) peak = db;
+      var sorted = vals.slice().sort(function(a, b){ return a - b; }); var fl = sorted[Math.floor(sorted.length * 0.2)] || -80;
+      bar.style.width = Math.max(0, Math.min(100, (db - fl) * 3)) + '%';
+      if (db > fl + 12 && db > -60) heard = true;
+      out.textContent = (heard ? 'I can hear you. ' : 'Say a few words... ') + 'Level ' + Math.round(db) + ' dB (quiet ' + Math.round(fl) + ' dB) · ' + (mic.ctx ? mic.ctx.state : 'no audio');
+      if (Date.now() - t0 > 7000) {
+        clearInterval(iv);
+        var label = ''; try { label = mic.stream.getAudioTracks()[0].label; } catch (e) {}
+        diag('mic_test', { peak: Math.round(peak), quiet: Math.round(fl), heard: heard, label: label, ctx: mic.ctx && mic.ctx.state });
+        out.textContent = heard ? 'Microphone works (' + (label || 'default mic') + '). You are ready.' : 'I did not hear you (' + (label || 'default mic') + ', peak ' + Math.round(peak) + ' dB). Try another Microphone in the list above, then test again.';
+        try { mic.stream.getTracks().forEach(function(x){ x.stop(); }); } catch (e) {}
+        try { mic.ctx.close(); } catch (e) {}
+        mic.stream = null; mic.ctx = null; mic.an = null; bar.style.width = '0';
+      }
+    }, 60);
+  }).catch(function(e){ diag('mic_error', { name: e && e.name, msg: e && e.message, where: 'test' }); out.textContent = 'The microphone did not start: ' + ((e && e.name) || '') + ' ' + ((e && e.message) || '') + '. Allow the microphone for this site in your browser settings.'; });
+};
+try { if (navigator.permissions && navigator.permissions.query) navigator.permissions.query({ name:'microphone' }).then(function(p){ diag('load', { perm: p.state, lines: cues.length }); }).catch(function(){ diag('load', { perm: 'unknown', lines: cues.length }); }); else diag('load', { perm: 'unknown', lines: cues.length }); } catch (e) {}
+listMics();
 
 $('title').textContent = D.title || 'Speech Coach';
 document.title = (D.title || 'Speech') + ' · Speech Coach';
@@ -225,10 +262,14 @@ aud.addEventListener('ended', function(){ if (S.prompting) { S.prompting = false
 
 // ---------- Microphone (level only, nothing recorded) ----------
 function startMic(){
-  return navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:false } }).then(function(st){
+  var c = { echoCancellation:true, noiseSuppression:true, autoGainControl:true };
+  var pick = store('mic'); if (pick) c.deviceId = { ideal: pick };
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject({ name:'NoMicAPI', message:'This browser cannot use the microphone. Open the link in Chrome or Safari.' });
+  return navigator.mediaDevices.getUserMedia({ audio:c }).then(function(st){
     mic.stream = st;
-    var AC = window.AudioContext || window.webkitAudioContext;
-    mic.ctx = new AC();
+    try { var tr = st.getAudioTracks()[0]; diag('mic_start', { label: tr.label, muted: tr.muted, settings: tr.getSettings ? tr.getSettings() : {} }); } catch (e) {}
+    listMics();
+    wakeCtx();
     var src = mic.ctx.createMediaStreamSource(st);
     mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 1024;
     mic.buf = new Float32Array(mic.an.fftSize);
@@ -251,6 +292,7 @@ function calibrate(){
       var med = vals.length ? vals[Math.floor(vals.length / 2)] : -60;
       mic.floor = Math.max(-80, Math.min(-25, med));
       setThr();
+      diag('calibrated', { floor: Math.round(mic.floor), thr: Math.round(mic.thr), ctx: mic.ctx && mic.ctx.state, samples: vals.length });
       res();
     }, 2000);
   });
@@ -291,6 +333,10 @@ function tick(){
   if (!mic.an || S.state === 'idle' || S.state === 'done') return;
   var db = level(), t = now();
   mic.db = db;
+  if (mic.ctx && mic.ctx.state === 'suspended' && mic.ctx.resume) mic.ctx.resume();
+  if (!mic.lv) mic.lv = { t:t, start:t, max:-200 };
+  if (db > mic.lv.max) mic.lv.max = db;
+  if (t - mic.lv.t > 3000 && t - mic.lv.start < 120000) { diag('level', { max: Math.round(mic.lv.max), floor: Math.round(mic.floor), thr: Math.round(mic.thr), state: S.state, ctx: mic.ctx && mic.ctx.state, line: S.idx + 1 }); mic.lv.t = t; mic.lv.max = -200; }
   $('vu').style.width = Math.max(0, Math.min(100, (db - mic.floor) * 3)) + '%';
   var voice = mic.on ? db > mic.thr - 4 : db > mic.thr;
   if (voice) { mic.offSince = 0; if (!mic.on) { if (!mic.onSince) mic.onSince = t; if (t - mic.onSince > 110) mic.on = true; } }
@@ -360,6 +406,8 @@ function togglePause(){
 
 function run(mode, fromIdx){
   S.mode = mode; S.stats = []; S.started = false; S.startIdx = fromIdx || 0;
+  mic.lv = null;
+  wakeCtx();
   unlock();
   keepAwake();
   setControls(true);
@@ -372,13 +420,15 @@ function run(mode, fromIdx){
     show(S.startIdx);
     status(mode === 'rehearse' ? 'Ready · tap your earbud or the screen to start rehearsing' : 'Ready · tap your earbud or the screen when you step up', 'live');
   }).catch(function(e){
-    status('Microphone blocked. Allow the mic for this page and try again.', 'warn');
+    diag('mic_error', { name: e && e.name, msg: e && e.message });
+    status('Microphone problem (' + ((e && e.name) || 'unknown') + '). Tap Test my microphone below.', 'warn');
     setControls(false);
   });
 }
 function begin(){
   if (S.state !== 'armed') return;
   S.t0 = now(); S.started = true;
+  wakeCtx();
   feed(S.startIdx);
 }
 document.addEventListener('click', function(e){
