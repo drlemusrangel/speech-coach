@@ -263,10 +263,13 @@ var SILENT = silentWav();
 function unlock(){ aud.src = SILENT; var p = aud.play(); if (p && p.catch) p.catch(function(){}); }
 function playCue(i){
   if (!urls[i]) { onPromptEnded(); return; }
-  S.prompting = true;
+  S.prompting = true; S.promptT0 = Date.now(); S.promptIdx = i;
   aud.src = urls[i];
   var p = aud.play();
-  if (p && p.catch) p.catch(function(){ S.prompting = false; status('Tap the screen once to allow sound', 'warn'); });
+  if (p && p.catch) p.catch(function(e){
+    diag('play_fail', { line: i + 1, name: e && e.name });
+    setTimeout(function(){ if (S.prompting && S.promptIdx === i) { var q = aud.play(); if (q && q.catch) q.catch(function(){ if (S.prompting && S.promptIdx === i) { S.prompting = false; onPromptEnded(); } }); } }, 250);
+  });
 }
 aud.addEventListener('ended', function(){ if (S.prompting) { S.prompting = false; onPromptEnded(); } else if (S.mode === 'listen') { listenNext(); } });
 
@@ -530,6 +533,7 @@ function tick(){
   if (mic.ctx && mic.ctx.state === 'suspended' && mic.ctx.resume) mic.ctx.resume();
   if (!mic.lv) mic.lv = { t:t, start:t, max:-200 };
   if (db > mic.lv.max) mic.lv.max = db;
+  if (!S.hbT || t - S.hbT > 10000) { S.hbT = t; if (t - mic.lv.start > 120000) diag('hb', { state: S.state, line: S.idx + 1, paused: S.paused, aud: aud.paused ? 'paused' : 'playing', ws: V.wsOk, v: V.verdict, dev: V.dev.length }); }
   if (t - mic.lv.t > 3000 && t - mic.lv.start < 120000) { diag('level', { max: Math.round(mic.lv.max), floor: Math.round(mic.floor), thr: Math.round(mic.thr), state: S.state, ctx: mic.ctx && mic.ctx.state, line: S.idx + 1 }); mic.lv.t = t; mic.lv.max = -200; }
   $('vu').style.width = Math.max(0, Math.min(100, (db - mic.floor) * 3)) + '%';
   var voice = mic.on ? db > mic.thr - 4 : db > mic.thr;
@@ -542,7 +546,19 @@ function tick(){
   if (useWords && (t - (V.lastWordsT || 0)) < 450) spk = true;
   if (spk) { S.lastVoice = t; S.voiced += 30; }
   var st = S.state;
-  if (st === 'prompting') { if (spk && !S.speakStart) S.speakStart = t; return; }
+  if (st === 'prompting') {
+    if (spk && !S.speakStart) S.speakStart = t;
+    // Safety net: never wait forever for the earbud audio to report it finished
+    var pd = (isFinite(aud.duration) && aud.duration > 0) ? aud.duration * 1000 : 6000;
+    var stuck = S.promptT0 && t - S.promptT0 > Math.min(pd + 1200, 12000);
+    var early = useWords && S.promptT0 && t - S.promptT0 > 900 && matchLine(S.idx).ok && ownerOk();
+    if (stuck || early) {
+      if (stuck) diag('prompt_watchdog', { line: S.idx + 1, dur: Math.round(pd), ct: Math.round((aud.currentTime || 0) * 1000), paused: aud.paused, rs: aud.readyState });
+      S.prompting = false; if (early) { try { aud.pause(); } catch (e) {} }
+      onPromptEnded();
+    }
+    return;
+  }
   if (st === 'waiting') {
     if (spk) { S.speakStart = t; S.state = 'speaking'; if (S.stats[S.idx]) S.stats[S.idx].latency = t - S.promptEndAt; return; }
     if (t - S.waitStart > 4300) {
